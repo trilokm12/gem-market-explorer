@@ -41,6 +41,9 @@ MONTH_NAMES = {
 def load_data():
     t = pd.read_parquet("data/explorer_tenders.parquet")
     s = pd.read_parquet("data/explorer_sellers.parquet")
+    t["l1_price"] = t["l1_price"].astype("float64")
+    t["spread"] = t["spread"].astype("float64")
+    t["tech_pass"] = t["tech_pass"].astype("float64")
     t["state"] = t["pin2"].map(PIN2_STATE).fillna("Other / Unknown")
     t["ticket_bucket"] = pd.cut(
         t["l1_price"] / 1e5,
@@ -159,17 +162,20 @@ if len(df) == 0:
     st.warning("No tenders match this filter combination. Try loosening the spread, bidder count, or keyword filters.")
     st.stop()
 
-# --- KPI STRIP (UNTRUNCATED) ---
+# --- KPI STRIP (3x2 CARD GRID — NEVER TRUNCATES) ---
 spend_cr = df["l1_price"].sum() / 1e7
 spend_str = f"₹{spend_cr:,.0f} Cr" if spend_cr >= 100 else f"₹{spend_cr:,.2f} Cr"
+med_spread = f"{df['spread'].median()*100:.1f}%" if df["spread"].notna().any() else "N/A"
 
-k1, k2, k3, k4, k5, k6 = st.columns([1, 1.35, 1, 0.9, 1, 1])
-k1.metric("Clean Tenders", f"{len(df):,}")
-k2.metric("Total L1 Spend", spend_str)
-k3.metric("Median Order", f"₹{df['l1_price'].median()/1e5:,.2f} L")
-k4.metric("Avg Bidders", f"{df['n_bidders'].mean():.2f}")
-k5.metric("Median Spread", f"{df['spread'].median()*100:.1f}%" if df["spread"].notna().any() else "N/A")
-k6.metric("Tech Pass Rate", f"{df['tech_pass'].mean()*100:.1f}%")
+r1c1, r1c2, r1c3 = st.columns(3)
+r1c1.metric("Clean Tenders", f"{len(df):,}", border=True)
+r1c2.metric("Total L1 Spend", spend_str, border=True)
+r1c3.metric("Median Order", f"₹{df['l1_price'].median()/1e5:,.2f} L", border=True)
+
+r2c1, r2c2, r2c3 = st.columns(3)
+r2c1.metric("Avg Bidders", f"{df['n_bidders'].mean():.2f}", border=True)
+r2c2.metric("Median L2–L1 Spread", med_spread, border=True)
+r2c3.metric("Tech Pass Rate", f"{df['tech_pass'].mean()*100:.1f}%", border=True)
 
 # --- DYNAMIC CATEGORY SUMMARY ---
 has_narrow_filter = bool(sel_pins or sel_states or kw_inc.strip() or sel_ministries or buyer_kw.strip() or min_spread > 0)
@@ -199,12 +205,12 @@ if len(cat) > 0:
     spr_s = cat["Med_Spread"].fillna(0.05).clip(0, 0.40) / 0.40
     cat["Entry_Ease"] = (25 * cat["Low_Turnover"] + 25 * cat["Tech_Pass"] + 20 * (1 - cat["Top5_Share"]) + 15 * comp_s + 15 * spr_s).round(1)
 
-# --- 5 CLEAN, INTERACTIVE TABS ---
+# --- 5 CLEAN, COMPACT TABS ---
 tab1, tab2, tab3, tab4, tab5 = st.tabs([
-    "🧭 Market Pulse",
-    "🎯 Opportunity & Drill-Down",
-    "📈 Rising Trends & MSE Wedge",
-    "🏢 Company X-Ray",
+    "🧭 Pulse",
+    "🎯 Opportunities",
+    "📈 Trends & MSE",
+    "🏢 Companies",
     "🏛️ Repeat Buyers",
 ])
 
@@ -212,32 +218,36 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
 # TAB 1: MARKET PULSE (SIMPLE VISUAL CHARTS)
 # ==========================================
 with tab1:
-    # Row 1: Monthly Spend & Tender Volume Trend
     m_df = df[df["month"].between(1, 12)].groupby("month").agg(
         Tenders=("l1_price", "count"),
         Spend_Cr=("l1_price", lambda x: x.sum() / 1e7)
     ).reset_index()
     m_df["Month"] = m_df["month"].map(MONTH_NAMES)
 
+    bar_fmt = "₹%{y:,.0f}" if (len(m_df) and m_df["Spend_Cr"].max() >= 100) else "₹%{y:,.1f}"
+
     fig_trend = go.Figure()
     fig_trend.add_trace(go.Bar(
         x=m_df["Month"], y=m_df["Spend_Cr"], name="Spend (₹ Cr)",
-        marker_color="#2EC4B6", text=m_df["Spend_Cr"].round(1), textposition="outside"
+        marker_color="#2EC4B6",
+        texttemplate=bar_fmt,
+        textposition="outside",
+        hovertemplate="Month: %{x}<br>Spend: ₹%{y:,.1f} Cr<extra></extra>",
     ))
     fig_trend.add_trace(go.Scatter(
         x=m_df["Month"], y=m_df["Tenders"], name="Tender Count",
-        yaxis="y2", mode="lines+markers", line=dict(color="#F4A261", width=3)
+        yaxis="y2", mode="lines+markers", line=dict(color="#F4A261", width=3),
+        hovertemplate="Month: %{x}<br>Tenders: %{y:,}<extra></extra>",
     ))
     fig_trend.update_layout(
-        title="2026 Monthly Procurement Trend (Spend vs. Tender Volume)",
+        title="2026 Monthly Procurement Trend (Spend vs. Volume)",
         yaxis=dict(title="Total Spend (₹ Cr)"),
         yaxis2=dict(title="Tenders", overlaying="y", side="right", showgrid=False),
         legend=dict(orientation="h", y=1.12, x=0),
-        height=340, margin=dict(t=60, b=20)
+        height=350, margin=dict(t=65, b=20)
     )
     st.plotly_chart(fig_trend, use_container_width=True)
 
-    # Row 2: Top 10 Categories & Top 10 Ministries (Simple Horizontal Bars)
     col1, col2 = st.columns(2)
     with col1:
         top_cats = df.groupby("category")["l1_price"].sum().div(1e7).nlargest(10).sort_values().reset_index()
@@ -257,7 +267,6 @@ with tab1:
         fig_m.update_layout(height=360, margin=dict(t=45, b=20), yaxis_title="")
         st.plotly_chart(fig_m, use_container_width=True)
 
-    # Row 3: Ticket Size Brackets & Top 10 States
     col3, col4 = st.columns(2)
     with col3:
         bkt = df.groupby("ticket_bucket", observed=False).agg(
@@ -320,7 +329,6 @@ with tab2:
                 use_container_width=True,
             )
 
-        # Interactive Category Drill-Down
         st.divider()
         st.subheader("🔎 Instant Category Deep-Dive")
         cat_choices = disp["category"].tolist()
@@ -334,7 +342,7 @@ with tab2:
                 cm["Month"] = cm["month"].map(MONTH_NAMES)
                 fig_cm = px.area(cm, x="Month", y="l1_price", markers=True,
                                  labels={"l1_price": "Spend (₹ Lakhs)"},
-                                 title=f"Monthly Trend: {picked_cat[:32]}")
+                                 title=f"Monthly Trend: {picked_cat[:30]}")
                 fig_cm.update_traces(line_color="#00B4D8", fillcolor="rgba(0, 180, 216, 0.2)")
                 fig_cm.update_layout(height=270, margin=dict(t=40, b=10))
                 st.plotly_chart(fig_cm, use_container_width=True)
@@ -390,7 +398,7 @@ with tab3:
                 color="H2_Spend_Cr", color_continuous_scale="Teal",
                 text_auto=".0f",
                 labels={"Tender_Growth_%": "Tender Growth % (H2 vs H1)", "H2_Spend_Cr": "H2 Spend (₹ Cr)"},
-                title="Top 15 Fastest-Rising Categories (H2 vs H1 2026)"
+                title="Top 15 Fastest-Rising Categories (H2 vs H1)"
             )
             fig_r.update_layout(height=420, margin=dict(t=45, b=20), yaxis_title="")
             st.plotly_chart(fig_r, use_container_width=True)
@@ -439,13 +447,13 @@ with tab4:
         w_df = df[df["winner"] == chosen]
 
         c1, c2, c3, c4, c5 = st.columns(5)
-        c1.metric("Won (Filtered)", f"₹{w_df['l1_price'].sum()/1e7:,.2f} Cr")
-        c2.metric("Wins (Filtered)", f"{len(w_df):,}")
+        c1.metric("Won (Filtered)", f"₹{w_df['l1_price'].sum()/1e7:,.2f} Cr", border=True)
+        c2.metric("Wins (Filtered)", f"{len(w_df):,}", border=True)
         if len(s_row) > 0:
             r = s_row.iloc[0]
-            c3.metric("2026 Fin. Win Rate", f"{r['fin_win_rate']*100:.1f}%")
-            c4.metric("2026 Tech Pass Rate", f"{r['tech_pass']*100:.1f}%" if pd.notna(r["tech_pass"]) else "N/A")
-            c5.metric("MSE/MII Tagged", "Yes" if r["mse_mii"] == 1 else "No")
+            c3.metric("2026 Win Rate", f"{r['fin_win_rate']*100:.1f}%", border=True)
+            c4.metric("Tech Pass Rate", f"{r['tech_pass']*100:.1f}%" if pd.notna(r["tech_pass"]) else "N/A", border=True)
+            c5.metric("MSE/MII Tag", "Yes" if r["mse_mii"] == 1 else "No", border=True)
 
         w1, w2 = st.columns(2)
         with w1:
