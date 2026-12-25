@@ -37,6 +37,47 @@ MONTH_NAMES = {
     7: "Jul", 8: "Aug", 9: "Sep", 10: "Oct", 11: "Nov", 12: "Dec"
 }
 
+SERVICE_PATTERN = (
+    r"SERVICE|AMC|CMC|HIRING|MANPOWER|OUTSOURC|SECURITY|CLEANING|HOUSEKEEP|"
+    r"CATERING|CANTEEN|LAUNDRY|TRANSPORT|HANDLING|MAINTENANCE|REPAIR|CALIBRATION|"
+    r"CONSULTANCY|AUDIT|TRAINING|FACILITY|GUARD|DRIVER|TAXI|CAB|FLEET|LOGISTIC|"
+    r"DRILLING|SURVEY|INSPECTION|TESTING|LEASE|RENTAL|SUBSCRIPTION|ANNUAL CONTRACT|"
+    r"OPERATION|HOSTING|CLOUD|SANITATION|HORTICULTURE|PEST CONTROL"
+)
+
+SECTOR_RULES = [
+    ("IT, Computers & Telecom",
+     r"COMPUTER|LAPTOP|DESKTOP|PRINTER|TONER|CARTRIDGE|SERVER|NETWORK|SWITCH|ROUTER|"
+     r"MONITOR|SCANNER|SOFTWARE|PROJECTOR|CCTV|BIOMETRIC|TABLET|MOBILE|TELECOM|FIBER|"
+     r"OPTICAL|WORKSTATION|MFP|PHOTOCOPIER|KEYBOARD|MOUSE|SSD|HARD DISK|UPS"),
+    ("Electrical, Power & Solar",
+     r"CABLE|WIRE|BATTERY|BATTERIES|SOLAR|TRANSFORMER|GENERATOR|DG SET|INVERTER|LED|"
+     r"LIGHT|LUMINAIRE|SWITCHGEAR|BREAKER|PANEL|MOTOR|PUMP|FAN|AIR CONDITION|COOLER|"
+     r"STABILIZER|ELECTRICAL|POWER|METER|SUBSTATION|EARTHING|VOLT"),
+    ("Vehicles, Fleet & Transport",
+     r"CAB|TAXI|VEHICLE|BUS |TRUCK|TRANSPORT|FLEET|TYRE|TIRE|AUTOMOBILE|TRACTOR|"
+     r"AMBULANCE|FORKLIFT|LOGISTIC|FREIGHT|HANDLING|DRIVER|FUEL|LUBRICANT|DIESEL"),
+    ("AMC, Repair & Technical Services",
+     r"AMC|CMC|MAINTENANCE|REPAIR|OVERHAUL|CALIBRATION|SERVICING|INSTALLATION|"
+     r"COMMISSIONING|FABRICATION|DRILLING|TESTING|INSPECTION|SURVEY"),
+    ("Manpower, Security & Facility",
+     r"MANPOWER|SECURITY|HOUSEKEEP|CLEANING|SANITATION|FACILITY|GUARD|HORTICULTURE|"
+     r"GARDEN|PEST|WASTE|CATERING|CANTEEN|FOOD|LAUNDRY|OUTSOURC|STAFF"),
+    ("Furniture, Office & Stationery",
+     r"CHAIR|TABLE|DESK|ALMIRAH|CABINET|FURNITURE|SOFA|BENCH|RACK|LOCKER|SAFE|VAULT|"
+     r"PAPER|STATIONERY|FILE|FOLDER|PRINTING|BOARD|CURTAIN|CARPET|MATTRESS|BED"),
+    ("Medical, Pharma & Lab",
+     r"MEDICAL|HOSPITAL|SURGICAL|PHARMA|DRUG|MEDICINE|DIAGNOSTIC|LAB |LABORATORY|"
+     r"MICROSCOPE|ANALYZER|REAGENT|CHEMICAL|SYRINGE|GLOVE|MASK|OXYGEN|ECG|X-RAY|"
+     r"ULTRASOUND|DENTAL|HEALTH|CLINIC"),
+    ("Fire, Safety & PPE",
+     r"FIRE|EXTINGUISHER|SAFETY|HELMET|PPE|BOOT|SHOE|JACKET|UNIFORM|VEST|ALARM|HYDRANT|RESCUE"),
+    ("Industrial, Civil & Hardware",
+     r"PIPE|VALVE|STEEL|IRON|CEMENT|CONCRETE|PAINT|BOLT|NUT|FASTENER|BEARING|TOOL|"
+     r"WELDING|COMPRESSOR|CRANE|HOIST|TANK|SHEET|PLATE|TUBE|CONSTRUCTION|CIVIL|"
+     r"HARDWARE|SPARE|MACHINE|PLUMBING|WATER"),
+]
+
 @st.cache_data
 def load_data():
     t = pd.read_parquet("data/explorer_tenders.parquet")
@@ -45,6 +86,14 @@ def load_data():
     t["spread"] = t["spread"].astype("float64")
     t["tech_pass"] = t["tech_pass"].astype("float64")
     t["state"] = t["pin2"].map(PIN2_STATE).fillna("Other / Unknown")
+
+    cat_u = t["category"].fillna("UNKNOWN").astype(str).str.upper()
+    t["offer_type"] = np.where(cat_u.str.contains(SERVICE_PATTERN, regex=True), "Services", "Goods")
+
+    conds = [cat_u.str.contains(pat, regex=True) for _, pat in SECTOR_RULES]
+    choices = [name for name, _ in SECTOR_RULES]
+    t["sector"] = np.select(conds, choices, default="Other Goods & Services")
+
     t["ticket_bucket"] = pd.cut(
         t["l1_price"] / 1e5,
         bins=[0, 1, 5, 10, 25, 100, 10000],
@@ -56,7 +105,7 @@ tenders, sellers = load_data()
 
 # --- HEADER & QUICK DISCUSSION PRESETS ---
 st.title("📊 GeM 2026 Market Intelligence Explorer")
-st.caption("Interactive screening across 155k+ clean 2026 competitive tenders — pick a preset below or refine using the left sidebar.")
+st.caption("Interactive screening across 155k+ clean 2026 competitive tenders — pick a preset below or browse by Sector, Category & State in the left sidebar.")
 
 preset = st.segmented_control(
     "Quick Discussion Presets",
@@ -72,14 +121,13 @@ preset = st.segmented_control(
 if preset is None:
     preset = "All Market"
 
-# --- EXPANDED SIDEBAR FILTERS ---
+# --- CASCADING SIDEBAR FILTERS ---
 st.sidebar.header("🎛️ Market Filters")
 
 # 1. Geography
 geo_mode = st.sidebar.radio(
     "Geography",
     ["All India", "Telangana & AP", "Pick States", "Exact PIN-2"],
-    horizontal=False,
 )
 sel_states, sel_pins = [], []
 if geo_mode == "Telangana & AP":
@@ -91,15 +139,60 @@ elif geo_mode == "Exact PIN-2":
     pin_opts = sorted([p for p in tenders["pin2"].dropna().unique() if p != "Unknown"])
     sel_pins = st.sidebar.multiselect("Select 2-Digit PINs", pin_opts, default=["50", "53"])
 
-# 2. Product / Category Include & Exclude
-st.sidebar.divider()
-kw_inc = st.sidebar.text_input("Include Keywords (comma-separated)", placeholder="e.g. battery, solar, cable")
-kw_exc = st.sidebar.text_input("Exclude Keywords (comma-separated)", placeholder="e.g. taxi, manpower, catering")
+# Apply geography first so downstream dropdowns reflect the chosen region
+df = tenders.copy()
+if sel_pins:
+    df = df[df["pin2"].isin(sel_pins)]
+if sel_states:
+    df = df[df["state"].isin(sel_states)]
 
-# 3. Buyer & Ministry
-top_ministries = tenders.groupby("ministry")["l1_price"].sum().sort_values(ascending=False).head(40).index.tolist()
-sel_ministries = st.sidebar.multiselect("Buyer Ministry / Dept (Top 40)", top_ministries)
-buyer_kw = st.sidebar.text_input("Buyer Organisation Search", placeholder="e.g. Railway, SBI, HPCL, Army")
+# 2. Cascading Offer Type -> Sector -> Category Dropdowns
+st.sidebar.divider()
+offer_type = st.sidebar.segmented_control(
+    "Offer Type",
+    options=["All", "Goods", "Services"],
+    default="All",
+)
+if offer_type in ("Goods", "Services"):
+    df = df[df["offer_type"] == offer_type]
+
+sector_opts = df.groupby("sector")["l1_price"].sum().sort_values(ascending=False).index.tolist()
+sel_sectors = st.sidebar.multiselect(
+    "Sector / Domain",
+    sector_opts,
+    placeholder="All sectors (pick one or more)",
+)
+if sel_sectors:
+    df = df[df["sector"].isin(sel_sectors)]
+
+cat_opts = df.groupby("category")["l1_price"].sum().sort_values(ascending=False).head(250).index.tolist()
+sel_cats = st.sidebar.multiselect(
+    "Specific Category (Top 250 in slice)",
+    cat_opts,
+    placeholder="All categories (scroll or type)",
+)
+if sel_cats:
+    df = df[df["category"].isin(sel_cats)]
+
+# 3. Buyer Ministry & Organisation Dropdowns
+st.sidebar.divider()
+min_opts = df.groupby("ministry")["l1_price"].sum().sort_values(ascending=False).head(50).index.tolist()
+sel_ministries = st.sidebar.multiselect(
+    "Buyer Ministry / Dept",
+    min_opts,
+    placeholder="All ministries",
+)
+if sel_ministries:
+    df = df[df["ministry"].isin(sel_ministries)]
+
+org_opts = df.groupby("buyer_org")["l1_price"].sum().sort_values(ascending=False).head(200).index.tolist()
+sel_orgs = st.sidebar.multiselect(
+    "Buyer Organisation (Top 200 in slice)",
+    org_opts,
+    placeholder="All buyers (e.g. Railway, SBI, HPCL)",
+)
+if sel_orgs:
+    df = df[df["buyer_org"].isin(sel_orgs)]
 
 # 4. Ticket, Competition & Margin
 st.sidebar.divider()
@@ -121,22 +214,18 @@ default_mse_idx = 2 if preset == "🏢 MSE Wedge (Non-MSE Wins)" else 0
 mse_filter = st.sidebar.selectbox("Winner Tag", ["All", "MSE / MII Winners", "Non-MSE Winners"], index=default_mse_idx)
 month_range = st.sidebar.slider("2026 Month Range", 1, 12, (1, 12))
 
-# --- APPLY ALL FILTERS ---
-df = tenders.copy()
-if sel_pins:
-    df = df[df["pin2"].isin(sel_pins)]
-if sel_states:
-    df = df[df["state"].isin(sel_states)]
+# 6. Optional Advanced Keyword Filter (Collapsed)
+with st.sidebar.expander("🔎 Advanced Keyword Filter", expanded=False):
+    kw_inc = st.text_input("Include Keywords (comma-separated)", placeholder="e.g. solar, lithium")
+    kw_exc = st.text_input("Exclude Keywords (comma-separated)", placeholder="e.g. toner, printer")
+
+# --- APPLY REMAINING FILTERS ---
 if kw_inc.strip():
     terms = [t.strip() for t in kw_inc.split(",") if t.strip()]
     df = df[df["category"].str.contains("|".join(terms), case=False, na=False)]
 if kw_exc.strip():
     terms = [t.strip() for t in kw_exc.split(",") if t.strip()]
     df = df[~df["category"].str.contains("|".join(terms), case=False, na=False)]
-if sel_ministries:
-    df = df[df["ministry"].isin(sel_ministries)]
-if buyer_kw.strip():
-    df = df[df["buyer_org"].str.contains(buyer_kw.strip(), case=False, na=False)]
 
 df = df[df["l1_price"].between(ticket_range[0] * 1e5, ticket_range[1] * 1e5)]
 if bidder_range[1] == 25:
@@ -159,7 +248,7 @@ if month_range != (1, 12):
     df = df[df["month"].between(month_range[0], month_range[1])]
 
 if len(df) == 0:
-    st.warning("No tenders match this filter combination. Try loosening the spread, bidder count, or keyword filters.")
+    st.warning("No tenders match this filter combination. Try loosening the spread, bidder count, or dropdown selections.")
     st.stop()
 
 # --- KPI STRIP (3x2 CARD GRID — NEVER TRUNCATES) ---
@@ -178,10 +267,15 @@ r2c2.metric("Median L2–L1 Spread", med_spread, border=True)
 r2c3.metric("Tech Pass Rate", f"{df['tech_pass'].mean()*100:.1f}%", border=True)
 
 # --- DYNAMIC CATEGORY SUMMARY ---
-has_narrow_filter = bool(sel_pins or sel_states or kw_inc.strip() or sel_ministries or buyer_kw.strip() or min_spread > 0)
+has_narrow_filter = bool(
+    sel_pins or sel_states or sel_sectors or sel_cats or sel_ministries or sel_orgs
+    or kw_inc.strip() or min_spread > 0 or offer_type in ("Goods", "Services")
+)
 min_t = 3 if has_narrow_filter else 15
 
 cat = df.groupby("category").agg(
+    Sector=("sector", "first"),
+    Type=("offer_type", "first"),
     Tenders=("l1_price", "count"),
     Spend_Cr=("l1_price", lambda x: x.sum() / 1e7),
     Med_L1_L=("l1_price", lambda x: x.median() / 1e5),
@@ -250,15 +344,24 @@ with tab1:
 
     col1, col2 = st.columns(2)
     with col1:
-        top_cats = df.groupby("category")["l1_price"].sum().div(1e7).nlargest(10).sort_values().reset_index()
-        top_cats.columns = ["Category", "Spend (₹ Cr)"]
-        fig_c = px.bar(top_cats, x="Spend (₹ Cr)", y="Category", orientation="h",
+        view_dim = st.radio("View Top 10 Spend by:", ["Categories", "Broad Sectors"], horizontal=True, label_visibility="collapsed")
+        if view_dim == "Broad Sectors":
+            top_left = df.groupby("sector")["l1_price"].sum().div(1e7).nlargest(10).sort_values().reset_index()
+            top_left.columns = ["Label", "Spend (₹ Cr)"]
+            left_title = "Top Sectors by Spend (₹ Cr)"
+        else:
+            top_left = df.groupby("category")["l1_price"].sum().div(1e7).nlargest(10).sort_values().reset_index()
+            top_left.columns = ["Label", "Spend (₹ Cr)"]
+            left_title = "Top 10 Categories by Spend (₹ Cr)"
+
+        fig_c = px.bar(top_left, x="Spend (₹ Cr)", y="Label", orientation="h",
                        text_auto=".1f", color_discrete_sequence=["#00B4D8"],
-                       title="Top 10 Categories by Spend (₹ Cr)")
+                       title=left_title)
         fig_c.update_layout(height=360, margin=dict(t=45, b=20), yaxis_title="")
         st.plotly_chart(fig_c, use_container_width=True)
 
     with col2:
+        st.write("")  # Align height with radio button on left
         top_mins = df.groupby("ministry")["l1_price"].sum().div(1e7).nlargest(10).sort_values().reset_index()
         top_mins.columns = ["Ministry / Dept", "Spend (₹ Cr)"]
         fig_m = px.bar(top_mins, x="Spend (₹ Cr)", y="Ministry / Dept", orientation="h",
@@ -302,7 +405,7 @@ with tab2:
             fig_sc = px.scatter(
                 plot_df, x="Entry_Ease", y="Spread_%", size="Spend_Cr", color="Top5_Share",
                 hover_name="category",
-                hover_data={"Med_L1_L": ":.2f", "Avg_Bidders": ":.1f", "Tenders": True, "Top5_Share": ":.0%"},
+                hover_data={"Sector": True, "Med_L1_L": ":.2f", "Avg_Bidders": ":.1f", "Tenders": True, "Top5_Share": ":.0%"},
                 color_continuous_scale="Tealrose",
                 labels={"Entry_Ease": "Entry Ease Score (0–100)", "Spread_%": "Median Spread (%)", "Top5_Share": "Top-5 Share"},
                 title="Top 60 Categories: Entry Ease vs. Margin Spread"
@@ -357,7 +460,7 @@ with tab2:
 
         st.subheader("Full Filtered Shortlist")
         st.dataframe(
-            disp[["category", "Entry_Ease", "Tenders", "Spend_Cr", "Med_L1_L", "Avg_Bidders", "Tech_Pass", "Med_Spread", "Top5_Share", "Pct_RA"]],
+            disp[["category", "Sector", "Type", "Entry_Ease", "Tenders", "Spend_Cr", "Med_L1_L", "Avg_Bidders", "Tech_Pass", "Med_Spread", "Top5_Share", "Pct_RA"]],
             use_container_width=True, hide_index=True,
             column_config={
                 "category": "Item Category",
@@ -424,7 +527,7 @@ with tab3:
     if len(cat) > 0:
         mse_w = cat[cat["Non_MSE_Win"] >= 0.40].sort_values(["Spend_Cr", "Med_Spread"], ascending=[False, False]).head(100)
         st.dataframe(
-            mse_w[["category", "Tenders", "Spend_Cr", "Med_L1_L", "Non_MSE_Win", "Med_Spread", "Entry_Ease"]],
+            mse_w[["category", "Sector", "Tenders", "Spend_Cr", "Med_L1_L", "Non_MSE_Win", "Med_Spread", "Entry_Ease"]],
             use_container_width=True, hide_index=True,
             column_config={
                 "Spend_Cr": st.column_config.NumberColumn("Spend (₹ Cr)", format="₹%.2f"),
