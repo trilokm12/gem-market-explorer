@@ -122,6 +122,9 @@ if preset is None:
     preset = "All Market"
 
 # --- CASCADING SIDEBAR FILTERS ---
+st.sidebar.page_link("app.py", label="GeM Market Explorer", icon="📊")
+st.sidebar.page_link("pages/2_Manufacturing_Simulator.py", label="Manufacturing Simulator", icon="🏭")
+st.sidebar.divider()
 st.sidebar.header("🎛️ Market Filters")
 
 # 1. Geography
