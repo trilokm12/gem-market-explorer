@@ -50,7 +50,7 @@ PRESETS = {
     },
     "Toolroom / Molds (8480)": {
         "china_mach_usd": 210000, "aux_local_lakhs": 30.0, "tooling_lakhs": 10.0,
-        "units_per_hr": 1.0, "rm_per_unit": 950.0, "sell_price": 2400.0,  # Modeled per billable CNC hour
+        "units_per_hr": 1.0, "rm_per_unit": 950.0, "sell_price": 2400.0,
         "monthly_fixed_lakhs": 12.0, "power_per_hr": 450, "wc_days": 85,
         "shifts": 2, "util_pct": 60, "export_premium_pct": 20,
     },
@@ -58,6 +58,11 @@ PRESETS = {
 
 st.title("🏭 India Manufacturing & Export Unit Economics Simulator")
 st.caption("Benchmark real FY26 Indian SME peers and stress-test China machinery CapEx, unit cost, working capital & payback before your April 2027 trip.")
+
+# --- CUSTOM SIDEBAR NAVIGATION ---
+st.sidebar.page_link("app.py", label="GeM Market Explorer", icon="📊")
+st.sidebar.page_link("pages/2_Manufacturing_Simulator.py", label="Manufacturing Simulator", icon="🏭")
+st.sidebar.divider()
 
 # --- SIDEBAR CONTROLS ---
 st.sidebar.header("🎛️ Plant Configuration")
@@ -108,40 +113,38 @@ annual_fixed_lakhs = fixed_mo * 12
 annual_ebitda_lakhs = annual_rev_lakhs - annual_rm_lakhs - annual_power_lakhs - annual_fixed_lakhs
 ebitda_margin_pct = (annual_ebitda_lakhs / annual_rev_lakhs * 100.0) if annual_rev_lakhs > 0 else 0.0
 
-depr_lakhs = net_capex_lakhs * 0.10  # 10% straight-line blended depreciation
+depr_lakhs = net_capex_lakhs * 0.10
 ebit_lakhs = annual_ebitda_lakhs - depr_lakhs
-pat_lakhs = ebit_lakhs * 0.75 if ebit_lakhs > 0 else ebit_lakhs  # 25% corporate tax
+pat_lakhs = ebit_lakhs * 0.75 if ebit_lakhs > 0 else ebit_lakhs
 
 wc_req_lakhs = (annual_rev_lakhs * wc_days) / 365.0
 total_capital_lakhs = net_capex_lakhs + wc_req_lakhs
 roce_pct = (ebit_lakhs / total_capital_lakhs * 100.0) if total_capital_lakhs > 0 else 0.0
 payback_yrs = (net_capex_lakhs / (pat_lakhs + depr_lakhs)) if (pat_lakhs + depr_lakhs) > 0 else np.nan
 
-# Unit Cost Breakdown
 unit_rm = rm_unit
 unit_power = power_hr / units_hr
 unit_fixed = (annual_fixed_lakhs * 1e5) / annual_units if annual_units > 0 else 0
 unit_total_cost = unit_rm + unit_power + unit_fixed
 unit_ebitda = blended_price - unit_total_cost
 
-# Break-even utilization %
 contrib_per_hr = (blended_price - rm_unit) * units_hr - power_hr
 max_hrs_mo = working_days_mo * shifts * 8
 be_hrs_mo = (fixed_mo * 1e5) / contrib_per_hr if contrib_per_hr > 0 else np.nan
 be_util_pct = (be_hrs_mo / max_hrs_mo * 100.0) if pd.notna(be_hrs_mo) else np.nan
 
-# --- KPI STRIP ---
+# --- KPI STRIP (COMPACT SUBTITLES — NO CLIPPING) ---
 k1, k2, k3 = st.columns(3)
-k1.metric("Net Plant CapEx", f"₹{net_capex_lakhs/100:.2f} Cr", f"WC Needed: ₹{wc_req_lakhs:.0f} L", border=True)
-k2.metric("Annual Revenue", f"₹{annual_rev_lakhs/100:.2f} Cr", f"Blended Price: ₹{blended_price:,.1f}/unit", border=True)
+k1.metric("Net Plant CapEx", f"₹{net_capex_lakhs/100:.2f} Cr", f"WC: ₹{wc_req_lakhs:.0f} L", border=True)
+k2.metric("Annual Revenue", f"₹{annual_rev_lakhs/100:.2f} Cr", f"Price: ₹{blended_price:,.1f}/u", border=True)
 k3.metric("Annual EBITDA", f"₹{annual_ebitda_lakhs/100:.2f} Cr", f"Margin: {ebitda_margin_pct:.1f}%", border=True)
 
 k4, k5, k6 = st.columns(3)
-k4.metric("Simulated ROCE", f"{roce_pct:.1f}%", f"Total Capital: ₹{total_capital_lakhs/100:.2f} Cr", border=True)
+k4.metric("Simulated ROCE", f"{roce_pct:.1f}%", f"Cap: ₹{total_capital_lakhs/100:.2f} Cr", border=True)
 k5.metric("Cash Payback Period", f"{payback_yrs:.1f} yrs" if pd.notna(payback_yrs) and payback_yrs < 30 else "Loss / >30y",
           f"PAT: ₹{pat_lakhs:.1f} L/yr", border=True)
 k6.metric("Break-Even Utilization", f"{be_util_pct:.1f}%" if pd.notna(be_util_pct) else "N/A",
-          f"Current Setting: {util_pct}%", border=True)
+          f"Current: {util_pct}%", border=True)
 
 # --- TABS ---
 tab1, tab2, tab3 = st.tabs([
@@ -248,7 +251,6 @@ with tab3:
     )
     st.plotly_chart(fig_s, use_container_width=True)
 
-    # 3-Year Triple-Engine Ramp Projection
     st.subheader("3-Year 'Triple-Engine' Ramp-Up Simulation")
     ramp = [
         ("Year 1 (GeM + Local B2B)", max(util_pct - 20, 35), 5),
